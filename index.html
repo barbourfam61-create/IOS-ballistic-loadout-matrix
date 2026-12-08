@@ -726,7 +726,6 @@
       return stripTrademarks(raw);
     }
 
-    // Scans EVERY key in localStorage so any saved runs from any prior version are recovered intact.
     function migrateAndLoadSavedRuns() {
       var merged = [];
       var seenIds = {};
@@ -781,7 +780,6 @@
       } catch (e) {}
     }
 
-    // Tier 1 lookup: checks saved runs for exact Make + Model match with a saved barrel length.
     function lookupSavedRunBarrel(makeRaw, modelRaw) {
       var mkKey = normalizeKeyPart(makeRaw);
       var mdKey = normalizeKeyPart(modelRaw);
@@ -809,7 +807,6 @@
       return null;
     }
 
-    // Collects up to 3 unique prior barrel lengths saved under the same Make (only used if live lookup finds nothing).
     function getScopedMakeChips(makeRaw) {
       var mkKey = normalizeKeyPart(makeRaw);
       if (!mkKey) return [];
@@ -832,7 +829,7 @@
     function extractAllInchesFromText(text) {
       if (!text) return [];
       var results = [];
-      var regex = /(\d+(?:\.\d+)?)\s*(?:in |inch(?:es)? )/gi;
+      var regex = /(\d+(?:\.\d+)?)\s*(?:in\b|inch(?:es)?\b)/gi;
       var m;
       while ((m = regex.exec(text)) !== null) {
         var val = parseFloat(m[1]);
@@ -881,7 +878,6 @@
       txt.textContent = labelText;
     }
 
-    // Tier 1 (Saved Runs) -> Tier 2 (Wikipedia Infobox Wikitext + Wikidata + Wikipedia Intro + DuckDuckGo)
     async function performLiveSpecLookup(makeRaw, modelRaw, onProgress) {
       var make = stripTrademarks(makeRaw);
       var model = stripTrademarks(modelRaw);
@@ -901,7 +897,7 @@
         };
       }
 
-      var searchModel = model.replace(/^g(\d+)/i, "Glock $1").replace(/ mos /i, "").trim();
+      var searchModel = model.replace(/^g(\d+)/i, "Glock $1").replace(/\bmos\b/i, "").trim();
       var queryTerms = [make, searchModel].filter(Boolean).join(" ");
       var foundBarrels = [];
       var foundCaliber = "";
@@ -924,14 +920,13 @@
           for (var h = 0; h < hits.length; h++) {
             var hTitle = stripTrademarks(hits[h].title || "");
             if (!hTitle) continue;
-            var cleanModelTitle = hTitle.replace(new RegExp("^" + make.replace(/[.*+?^${}()|[\]\]/g, "\$&") + "\s+", "i"), "").trim();
+            var cleanModelTitle = hTitle.replace(new RegExp("^" + make.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\s+", "i"), "").trim();
             if (cleanModelTitle && cleanModelTitle.toLowerCase().indexOf(normSearchLower) !== -1 && candidateModels.indexOf(cleanModelTitle) === -1) {
               candidateModels.push(cleanModelTitle);
             }
           }
           for (var i = 0; i < hits.length; i++) {
             var title = hits[i].title;
-            // Query both intro text and raw wikitext (to capture | part_length = and | cartridge = in infoboxes)
             var revUrl = "https://en.wikipedia.org/w/api.php?action=query&prop=extracts|revisions&exintro=1&explaintext=1&rvprop=content&rvslots=main&titles=" +
               encodeURIComponent(title) + "&format=json&origin=*";
             var rRes = await fetchWithTimeout(revUrl, 3500);
@@ -946,16 +941,14 @@
                 if (pageObj.revisions && pageObj.revisions[0] && pageObj.revisions[0].slots && pageObj.revisions[0].slots.main) {
                   wikitext = pageObj.revisions[0].slots.main["*"] || "";
                 }
-                var infoboxMatch = wikitext.match(/\|\s*(?:part_length|barrel_length|length)\s*=\s*([^
-|]+)/i);
+                var infoboxMatch = wikitext.match(/\|\s*(?:part_length|barrel_length|length)\s*=\s*([^\n|]+)/i);
                 var combinedSpecText = (infoboxMatch ? infoboxMatch[1] + " " : "") + extract;
 
                 var bbls = extractAllInchesFromText(combinedSpecText);
                 var cal = extractCaliberFromText(wikitext + " " + extract);
 
-                // Also detect explicit variant forms of the searched model in the retrieved text (e.g. "Security-9 Compact")
                 if (searchModel) {
-                  var varRegex = new RegExp("\b" + searchModel.replace(/[.*+?^${}()|[\]\]/g, "\$&") + "\s+(?:Compact|Subcompact|Micro|Tactical|Carry|Long\s+Slide|Performance\s+Center|MOS|Pro)\b", "gi");
+                  var varRegex = new RegExp("\\b" + searchModel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\s+(?:Compact|Subcompact|Micro|Tactical|Carry|Long\\s+Slide|Performance\\s+Center|MOS|Pro)\\b", "gi");
                   var vm;
                   while ((vm = varRegex.exec(combinedSpecText)) !== null) {
                     var vName = stripTrademarks(vm[0]);
@@ -982,7 +975,6 @@
         }
       } catch (e) {}
 
-      // Wikidata API check if barrel still not found
       if (foundBarrels.length === 0) {
         if (onProgress) onProgress(76, "Checking Wikidata...");
         try {
@@ -995,7 +987,7 @@
             for (var wh = 0; wh < wdHits.length; wh++) {
               var wLabel = stripTrademarks(wdHits[wh].label || "");
               if (wLabel) {
-                var cleanWdModel = wLabel.replace(new RegExp("^" + make.replace(/[.*+?^${}()|[\]\]/g, "\$&") + "\s+", "i"), "").trim();
+                var cleanWdModel = wLabel.replace(new RegExp("^" + make.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\s+", "i"), "").trim();
                 if (cleanWdModel && cleanWdModel.toLowerCase().indexOf(searchModel.toLowerCase()) !== -1 && window.__lastCandidateModels.indexOf(cleanWdModel) === -1) {
                   window.__lastCandidateModels.push(cleanWdModel);
                 }
@@ -1225,7 +1217,6 @@
 
         renderBarrelRequiredState(makeVal, modelVal, normalizeCaliber(calEl.value), "");
 
-        // Tier 3: Only prior barrel lengths saved under the same Make (max 3), never unrelated global chips.
         var makeChips = getScopedMakeChips(makeVal);
         openGuidanceModal({
           fieldId: "barrelInput",
